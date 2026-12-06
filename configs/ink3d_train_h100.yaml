@@ -1,0 +1,50 @@
+# Cloud Spot H100 (80GB) / 4x A100 (80GB) Training Recipe for Genre 1: 3D Ink Detection Prize
+model:
+  backbone: scrollprize/dinovol_v2_ps8_with_paris4_352500
+  backbone_file: dinovol_v2_ps8_paris4_step352500_teacher_backbone.pt
+  freeze_dinovol: true
+  lora_last_n_blocks: 4
+  lora_rank: 8
+  local_widths: [24, 48, 96, 160]
+  recto_gate_power: 1.0
+  grad_checkpointing: true
+
+data:
+  subvolume_shape_zyx: [256, 256, 256]  # ~2.3mm at 9um (strictly <= 2.5mm rule limit)
+  normalization: local_3d_quantile
+  validation_protocol: leave_one_scroll_out
+  sources:
+    - name: stos_2p4um_aligned_9p6um
+      hf_bucket: hf://buckets/scrollprize/datasets/stos
+    - name: pherc1667_two_faced
+      hf_bucket: hf://buckets/scrollprize/datasets/pherc1667-two-faced
+    - name: consensus_distilled_2p5d
+      teachers:
+        - scrollprize/ink_9um/hybrid_3d2d-seed42/step-075000.pth
+        - scrollprize/ink_9um/hybrid_3d2d-seed43/step-075000.pth
+        - scrollprize/hecate/hecate_9.6um.pth
+      z_split_firewall: strict
+
+loss:
+  bce_weight: 1.0
+  tversky_weight: 1.0
+  cldice_weight: 0.5
+  surface_weight: 0.5
+  recto_verso_weight: 0.5
+  normal_weight: 0.25
+  off_recto_penalty_weight: 0.25
+
+training:
+  epochs: 30
+  batch_size: 2
+  grad_accum_steps: 4
+  lr_backbone_lora: 1.0e-4
+  lr_heads: 3.0e-4
+  amp_dtype: bfloat16
+  seed: 42
+
+inference:
+  tile_size: [256, 256, 256]
+  stride: [128, 128, 128]
+  blending: hann_3d
+  tta: 8x_dihedral

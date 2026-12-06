@@ -1,0 +1,87 @@
+{
+  "scrollprize/dinovol_v2_ps8_with_paris4_352500": {
+    "repo_id": "scrollprize/dinovol_v2_ps8_with_paris4_352500",
+    "revision": "6a8cccbafef191a966da815e22ff5c6eae075aae",
+    "files": {
+      "config.json": {
+        "size": 950,
+        "sha256": null,
+        "blob_id": "16bdab1c2066415b3bc9bc1279e2da03f35fb831"
+      },
+      "dinovol_v2_ps8_paris4_step352500_teacher_backbone.pt": {
+        "size": 863606099,
+        "sha256": "e041ca870dd2570f8a44d1dd26db1197b3f74121f62023bc774fbc9d40e51a59",
+        "blob_id": "1250b84db44bd173ed5d180defa778ceb8a5f554"
+      }
+    }
+  },
+  "scrollprize/stos": {
+    "repo_id": "scrollprize/stos",
+    "revision": "38deedbfaee18939b94ecaac7fc7d9d2bd493e6a",
+    "files": {
+      "SHA256SUMS": {
+        "size": 168,
+        "sha256": null,
+        "blob_id": "25868a9a0112d86eb5eea0464aa8c9c6f5efca47"
+      },
+      "stos-25.57m-linear-fs4.pt": {
+        "size": 102396684,
+        "sha256": "6f6e11ce85b8f0fa744e4d1630354747669bd83b2e9136248b095184558f94ba",
+        "blob_id": "cb970e4d366ab9190eb5341627cc7bcb42a1c490"
+      }
+    }
+  },
+  "scrollprize/ink_9um": {
+    "repo_id": "scrollprize/ink_9um",
+    "revision": "7109667e2607db1b90c37c8b09cb876ea7fe7bb1",
+    "files": {
+      "hybrid_3d2d-seed42/step-075000.pth": {
+        "size": 138360039,
+        "sha256": "e635558ae6a1a807a7e5ec1e83adfd45bc3c0ac53883ea43f1d4e085d62a9cab",
+        "blob_id": "b72eef60ec13456b345ef3cac2a6e74ab965ab55"
+      },
+      "hybrid_3d2d-seed43/step-075000.pth": {
+        "size": 138360231,
+        "sha256": "2aeaa85a35ef28d7bc7bf3e848c4a6a91385e9132710927fdba41133c4ecb28f",
+        "blob_id": "d235ae5dab887f465c80c4ac75cf669919a862aa"
+      }
+    }
+  },
+  "scrollprize/hecate": {
+    "repo_id": "scrollprize/hecate",
+    "revision": "9cb86e500e944b11a06a7020403cde5dffb5bcb2",
+    "files": {
+      "hecate.py": {
+        "size": 22462,
+        "sha256": null,
+        "blob_id": "a2d3494361d81107d4bd9268cfe377d80f22cd0a"
+      },
+      "hecate_2.4um.pth": {
+        "size": 522656918,
+        "sha256": "fa2de3827ebd247ff2d33df1b6f899ea79d5269036cf16765997c62f0e9988c7",
+        "blob_id": "41ef3ddb488926d7d7a582fc3c25011543292334"
+      },
+      "hecate_9.6um.pth": {
+        "size": 522576086,
+        "sha256": "809f4f10f7cb7afa19b4bee0f7d2ab31edd7e11b664f9f210cc9c17f22fcfe5d",
+        "blob_id": "fde6e7f0c48c7e8a8ba03075db3b6a2080c6158c"
+      }
+    }
+  },
+  "scrollprize/ink_paris4_3d_4.8um_gambiarra": {
+    "repo_id": "scrollprize/ink_paris4_3d_4.8um_gambiarra",
+    "revision": "4c7119858d4390747e14ddfea6cedcebe65e0530",
+    "files": {
+      "config.json": {
+        "size": 2413,
+        "sha256": null,
+        "blob_id": "ee8cd4ca07c45cfdb97d68250a15d8777638dcab"
+      },
+      "model.safetensors": {
+        "size": 98016588,
+        "sha256": "a3986efb473364251af075bbcfa1a982a21a08106d7a5d48b9e954dfeca1a433",
+        "blob_id": "d61bc1d5175ada9fd50e30671b10217c5280914b"
+      }
+    }
+  }
+}

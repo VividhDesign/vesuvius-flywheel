@@ -1,0 +1,52 @@
+{
+  "20260608103018": {
+    "pixel_size_um": 1.129,
+    "energy_keV": 78.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/PHercParis4/volumes/20260608103018-1.129um-0.2m-78keV-masked.zarr",
+    "shape_zyx": [
+      59969,
+      36006,
+      32354
+    ]
+  },
+  "20230205180739": {
+    "pixel_size_um": 7.91,
+    "energy_keV": 54.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/samples/PHercParis4/volumes/20230205180739-7.910um-54keV-masked.zarr",
+    "shape_zyx": "No group found in store <fsspec.mapping.FSMap object at 0x106f96660> at path ''"
+  },
+  "20260411134726": {
+    "pixel_size_um": 2.4,
+    "energy_keV": 78.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/PHercParis4/volumes/20260411134726-2.400um-0.2m-78keV-masked.zarr",
+    "shape_zyx": [
+      75784,
+      32693,
+      32693
+    ]
+  },
+  "20260310173927": {
+    "pixel_size_um": 45.532,
+    "energy_keV": 110.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/PHercParis4/volumes/20260310173927-45.532um-11.0m-110keV-masked.zarr",
+    "shape_zyx": null
+  },
+  "20230206171837": {
+    "pixel_size_um": 7.91,
+    "energy_keV": 54.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/samples/PHercParis4/volumes/20230206171837-7.910um-54keV-masked.zarr",
+    "shape_zyx": "No group found in store <fsspec.mapping.FSMap object at 0x107cd17f0> at path ''"
+  },
+  "20260323153942": {
+    "pixel_size_um": 2.4,
+    "energy_keV": 137.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/samples/PHercParis4/volumes/20260323153942-2.400um-0.2m-137keV-masked.zarr",
+    "shape_zyx": "No group found in store <fsspec.mapping.FSMap object at 0x1094e4da0> at path ''"
+  },
+  "20260310170716": {
+    "pixel_size_um": 45.532,
+    "energy_keV": 74.0,
+    "s3_uri": "s3://vesuvius-challenge-open-data/PHercParis4/volumes/20260310170716-45.532um-11.0m-74keV-masked.zarr",
+    "shape_zyx": null
+  }
+}

@@ -1,0 +1,46 @@
+# Vesuvius Challenge 5-Track Compounding Flywheel
+
+An end-to-end, compliance-firewalled, cloud-native engineering suite spanning all five Vesuvius Challenge prize tracks:
+
+1. **3D Ink Detection Prize (`vesuvius_flywheel.ink3d`)**: Dual-stream **Recto-Constrained Hybrid 3D Network** combining the exempted 215.9M `scrollprize/dinovol_v2_ps8_with_paris4_352500` 3D EVA/RoPE backbone (frozen or last-4-block LoRA) with a native-resolution FiLM-conditioned ConvNeXt-3D local stream, cross-scale gating, and three coupled geometric heads (**Head A**: surface occupancy, **Head B**: recto/verso & 3D surface normals, **Head C**: tight-receptive-field recto-gated 3D ink), trained with Masked BCE + Focal Tversky + differentiable 3D `clDice` and inferred via 50% stride 3D Hann-window blending + 8× TTA.
+2. **Monthly Progress Prizes (`vesuvius_flywheel.progress`)**:
+   - **Dec 2026 (`distill-real`)**: `ConsensusLabelDistiller` — vectorized PyTorch multi-teacher 2.5D (`ink_9um` / `Hecate`) + 3D `stos` + Napari/Parquet label distiller into Z-split-safe 3D OME-Zarr + Napari/VC3D overlays (see [Dec 2026 Release Report](docs/DEC2026_PROGRESS_PRIZE_RELEASE.md)).
+   - **Jan/Feb 2027**: `detect_sheet_jumps` — 3D ink & recto-normal discontinuity sheet-jump detector for VC3D & `lasagna`.
+   - **Mar/Apr 2027**: `optimize_multisheet_stack` — GPU-accelerated vectorized multi-sheet surface optimizer with non-intersection barriers and 3D ink coherence.
+3. **First Letters (`vesuvius_flywheel.first_letters`)**: Live S3 overview slice streaming across all 17 eligible scrolls (`triage-first-letters-live`), 4 cm² periodic Greek-line 3D hotspot detection, 3-architecture + CT crackle consensus verification, and embargoed private submission builder (`private_discoveries/`).
+4. **PHerc. Paris. 4 Title (`vesuvius_flywheel.paris4_title`)**: Target planner (`plan-paris4-title`) and live ESRF `1.129 µm` / `2.4 µm` probing (`probe-paris4-real`) using 215.9M DINOVOL v2 PCA / k-means / LedoitWolf Mahalanobis anomaly detection, multi-scale curvature/roughness micro-topography probing, sub-slice Wasserstein scans, and shallow `≤ 5×5×5` contrastive probes.
+5. **2027 Grand Prize (`vesuvius_flywheel.grand_prize`)**: Quantitative 13-scroll `Ink SNR × Separation × (1 - Crushing)` selector (80%/20% split), `fit_spiral.py` manifest builder, sequential `column_*.tifxyz` + full-scroll banner exporter, Consensus Triage Maps, and 5-Fatal-Mistake submission auditor.
+
+## Hard Compliance & Embargo Firewalls
+
+- `vesuvius_flywheel.compliance.ComplianceFirewall` embeds live `z_max` bounds queried from `s3://vesuvius-challenge-open-data/` for all 13 Grand Prize volumes (`data/catalog/grand_prize_2027_registry.json`) and raises `ComplianceViolationError` if any training crop, pseudo-label, teacher pass, normalization statistic, Parquet polyline, or unregistered secondary scan touches `z >= (2/3) * z_max`.
+- `SpatialHoldoutGuard` and `EmbargoGuard` keep First Letters / Title / Grand Prize text outputs strictly segregated inside git-ignored `private_discoveries/`.
+
+## Quick Start & CLI Commands
+
+```bash
+source .venv/bin/activate
+
+# 1. Verify all 13 GP Z-cutoffs & pinned HuggingFace SHA256 manifest
+vesuvius-flywheel verify-compliance --out runs/compliance_provenance.json
+
+# 2. Dec 2026 Progress Prize: live S3 multi-teacher distillation + OME-Zarr + figures
+vesuvius-flywheel distill-real --scroll PHerc0139 --segment-id 20250831000000 --out runs/dec2026_progress_real
+vesuvius-flywheel bench-progress --out runs/progress_benchmarks.json
+
+# 3. Genre 1 (3D Ink): Train Recto-Constrained Hybrid 3D Net & run 8x TTA inference
+vesuvius-flywheel train-ink3d --val-scroll PHerc0814 --epochs 10 --out runs/ink3d_train_real
+vesuvius-flywheel infer-ink3d --checkpoint runs/ink3d_train_real/best.pt --scroll PHerc0139 --volume-id 20260102150214 --level 2 --bbox 3520 3904 2368 3584 3968 2432 --purpose eval_inspection --out runs/ink3d_infer_real
+
+# 4. Planning, Live 17-Scroll Triage & Private Paris 4 Probing
+vesuvius-flywheel triage-first-letters-live --level 5 --out runs/first_letters_live
+vesuvius-flywheel select-grand-prize --out runs/grand_prize_targets.json
+vesuvius-flywheel probe-paris4-real --volume-id 20260411134726 --level 1 --out private_discoveries/paris4_title_real
+
+# 5. Full test suite (39 tests)
+pytest -v tests/
+```
+
+## Cloud H100 / 4× A100 Full-Scale Run
+
+Full-scroll 256³ training (`2.5 mm` at 9 µm) is configured in [configs/ink3d_train_h100.yaml](configs/ink3d_train_h100.yaml) with container packaging in [Dockerfile](Dockerfile) and [configs/cloud_spot_launch.sh](configs/cloud_spot_launch.sh).
