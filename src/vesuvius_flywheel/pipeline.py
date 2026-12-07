@@ -607,6 +607,26 @@ def run_real_ink3d_training(
     return summary
 
 
+def load_hybrid_model(checkpoint_path: str | Path, *, cache_dir: str | Path = "checkpoints") -> RectoConstrainedHybrid3DNet:
+    """Rebuild a `train-ink3d` checkpoint (architecture from its `arch` entry) with its trained weights."""
+    ckpt = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=False)
+    arch = ckpt.get("arch", {})
+    widths = tuple(int(w) for w in (arch.get("local_widths") or (16, 32, 64, 96)))
+    lora_blocks = int(arch.get("lora_last_n_blocks", 4))
+    dinovol_cfg_p = download_pinned_weight("scrollprize/dinovol_v2_ps8_with_paris4_352500", "config.json", cache_dir=cache_dir)
+    dinovol_cfg = json.loads(Path(dinovol_cfg_p).read_text(encoding="utf-8"))
+    model = RectoConstrainedHybrid3DNet(
+        dinovol_config=dinovol_cfg,
+        dinovol_checkpoint=None,
+        freeze_dinovol=bool(arch.get("freeze_dinovol", True)),
+        lora_last_n_blocks=lora_blocks,
+        lora_rank=8,
+        local_widths=widths,
+    )
+    model.load_state_dict(ckpt["model"], strict=True)
+    return model.eval()
+
+
 def run_ink3d_inference(
     *,
     checkpoint_path: str | Path,
@@ -643,22 +663,7 @@ def run_ink3d_inference(
     oz = OmeZarrVolume(vr.s3_uri, level=pyramid_level, scroll=scroll, volume_id=volume_id, firewall=fw)
     raw = oz.read_bbox(bbox_zyx, purpose=purpose)
 
-    ckpt = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=False)
-    arch = ckpt.get("arch", {})
-    widths = tuple(int(w) for w in (arch.get("local_widths") or (16, 32, 64, 96)))
-    lora_blocks = int(arch.get("lora_last_n_blocks", 4))
-    dinovol_cfg_p = download_pinned_weight("scrollprize/dinovol_v2_ps8_with_paris4_352500", "config.json", cache_dir=cache_dir)
-    dinovol_cfg = json.loads(Path(dinovol_cfg_p).read_text(encoding="utf-8"))
-
-    model = RectoConstrainedHybrid3DNet(
-        dinovol_config=dinovol_cfg,
-        dinovol_checkpoint=None,
-        freeze_dinovol=bool(arch.get("freeze_dinovol", True)),
-        lora_last_n_blocks=lora_blocks,
-        lora_rank=8,
-        local_widths=widths,
-    )
-    model.load_state_dict(ckpt["model"], strict=True)
+    model = load_hybrid_model(checkpoint_path, cache_dir=cache_dir)
     spacing_um = float(vr.pixel_size_um or 9.0) * float(2 ** int(pyramid_level))
     res = infer_and_export(
         model,

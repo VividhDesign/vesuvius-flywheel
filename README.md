@@ -1,11 +1,25 @@
 # Vesuvius Challenge 5-Track Compounding Flywheel
 
+## Status (Dec 7, 2026)
+Scored on the PHerc1447 human ink labels (8.64 µm; same pixels for every map; tile-bootstrap 95% CIs). Details: [Dec 2026 release](docs/DEC2026_PROGRESS_PRIZE_RELEASE.md).
+
+| Map | w058 AUC | w060 AUC |
+|---|---|---|
+| random | 0.50 | 0.50 |
+| `v8in` (published 2D; reads 24 mesh-rendered layers; reference only) | 0.864 [0.819–0.900] | 0.803 [0.760–0.843] |
+| `stos` as published (3D, trained at 2.4 µm) | 0.506 [0.447–0.560] | 0.540 [0.493–0.586] |
+| `best.pt` (this repo, first 3D run) | pending | pending |
+
+- The public 3D model `stos` scores at chance here. It was trained on 2.4 µm scans only, and the 3D Ink Prize is judged on 8–9 µm scans. An open 3D ink model that works at 8–9 µm is the gap this repo is built to fill.
+- `best.pt` is a first run on 11 training crops. The v1 model is in progress.
+
 An end-to-end, compliance-firewalled, cloud-native engineering suite spanning all five Vesuvius Challenge prize tracks:
 
 1. **3D Ink Detection Prize (`vesuvius_flywheel.ink3d`)**: Dual-stream **Recto-Constrained Hybrid 3D Network** combining the exempted 215.9M `scrollprize/dinovol_v2_ps8_with_paris4_352500` 3D EVA/RoPE backbone (frozen or last-4-block LoRA) with a native-resolution FiLM-conditioned ConvNeXt-3D local stream, cross-scale gating, and three coupled geometric heads (**Head A**: surface occupancy, **Head B**: recto/verso & 3D surface normals, **Head C**: tight-receptive-field recto-gated 3D ink), trained with Masked BCE + Focal Tversky + differentiable 3D `clDice` and inferred via 50% stride 3D Hann-window blending + 8× TTA.
 2. **Monthly Progress Prizes (`vesuvius_flywheel.progress`)**:
    - **Dec 2026 (`distill-real`)**: `ConsensusLabelDistiller` — vectorized PyTorch consensus of multi-seed, multi-depth 2.5D `ink_9um` + 3D `stos` + Napari/Parquet label distiller into Z-split-safe 3D OME-Zarr + Napari/VC3D overlays (see [Dec 2026 Release Report](docs/DEC2026_PROGRESS_PRIZE_RELEASE.md)). `Hecate` can be shown as a reference panel (`--with-hecate`) but never joins the labels: its model card does not name the scrolls it was trained on.
    - **Human-label benchmark (`score-ink`)**: scores any 2D ink map against the PHerc1447 human ink labels (AUC, AP, background marked as ink at 80% ink recall, tile-bootstrap 95% CIs, paired differences between maps).
+   - **3D -> surface bridge (`bridge-ink3d`)**: runs a 3D ink model (`stos` or a `train-ink3d` checkpoint) on the CT crops behind a tifxyz surface, samples its output along the surface normals at every render pixel (24 offsets, -11.5 to +11.5 voxels, the same as the released surface layers), and writes 2D maps on the label grid. So 3D models get scored on the same human labels as 2D ones. Every crop is firewall-checked as `teacher_inference` before it is read.
    - **Jan/Feb 2027**: `detect_sheet_jumps` — 3D ink & recto-normal discontinuity sheet-jump detector for VC3D & `lasagna`.
    - **Mar/Apr 2027**: `optimize_multisheet_stack` — GPU-accelerated vectorized multi-sheet surface optimizer with non-intersection barriers and 3D ink coherence.
 3. **First Letters (`vesuvius_flywheel.first_letters`)**: Live S3 overview slice streaming across all 17 eligible scrolls (`triage-first-letters-live`), 4 cm² periodic Greek-line 3D hotspot detection, 3-architecture + CT crackle consensus verification, and embargoed private submission builder (`private_discoveries/`).
@@ -42,8 +56,12 @@ vesuvius-flywheel probe-paris4-real --volume-id 20260411134726 --level 1 --out p
 # 5. Human-label benchmark: download PHerc1447 w058/w060 labels at run time (HF dataset
 #    YoussefMoNader/ink-8um-pherc1447-surfaces, CC BY-NC 4.0; never commit them), then:
 vesuvius-flywheel score-ink w058_inklabels.png w058_mask.png baseline=w058_v8in.png mine=my_w058_pred.png --json-out runs/score_w058.json
+#    3D models: bridge them onto the surface first (w058 tifxyz from the same HF dataset), then score
+#    only the covered pixels, with the 2D baseline on the same pixels:
+vesuvius-flywheel bridge-ink3d --surface w058/ --mask w058_mask.png --model stos --tiles 32 --out runs/bridge_w058
+vesuvius-flywheel score-ink w058_inklabels.png w058_mask.png baseline=w058_v8in.png stos=runs/bridge_w058/max.png --coverage runs/bridge_w058/coverage.png --tile 256
 
-# 6. Full test suite (48 tests; the cached-teacher test skips if checkpoints/ is empty)
+# 6. Full test suite (59 tests; the cached-teacher test skips if checkpoints/ is empty)
 pytest -v tests/
 ```
 

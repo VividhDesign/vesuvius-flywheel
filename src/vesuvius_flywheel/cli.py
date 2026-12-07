@@ -273,12 +273,21 @@ def probe_paris4_real_cmd(
 @click.option("--boot", type=int, default=1000, show_default=True, help="Bootstrap draws.")
 @click.option("--seed", type=int, default=0, show_default=True)
 @click.option("--json-out", type=click.Path(dir_okay=False, path_type=Path), default=None)
-def score_ink_cmd(labels: Path, mask: Path, preds: tuple[str, ...], tile: int, boot: int, seed: int, json_out: Path | None) -> None:
+@click.option(
+    "--coverage",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Score only where this map is non-zero as well (e.g. coverage.png from bridge-ink3d).",
+)
+def score_ink_cmd(
+    labels: Path, mask: Path, preds: tuple[str, ...], tile: int, boot: int, seed: int, json_out: Path | None, coverage: Path | None
+) -> None:
     """Score 2D ink maps against human ink labels (AUC, AP, BG@80, tile-bootstrap CIs).
 
     Each prediction is NAME=PATH; the first one is the baseline for the paired differences.
+    All maps are scored on the same pixels, so the paired differences stay fair.
     """
-    from vesuvius_flywheel.evaluation import format_report, score_maps
+    from vesuvius_flywheel.evaluation import format_report, load_gray, score_maps
 
     maps: dict[str, Path] = {}
     for spec in preds:
@@ -290,12 +299,162 @@ def score_ink_cmd(labels: Path, mask: Path, preds: tuple[str, ...], tile: int, b
         if not Path(path).is_file():
             raise click.BadParameter(f"no such file: {path}", param_hint="PREDS")
         maps[name] = Path(path)
-    res = score_maps(labels, mask, maps, tile=tile, boot=boot, seed=seed)
+    eval_mask: Path | object = mask
+    if coverage is not None:
+        m, c = load_gray(mask), load_gray(coverage)
+        if m.shape != c.shape:
+            raise click.BadParameter(f"coverage shape {c.shape} != mask shape {m.shape}", param_hint="--coverage")
+        eval_mask = (m > 0) & (c > 0)
+    res = score_maps(labels, eval_mask, maps, tile=tile, boot=boot, seed=seed)
+    if coverage is not None:
+        res["coverage"] = str(coverage)
     click.echo(format_report(res))
     if json_out is not None:
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps(res, indent=2), encoding="utf-8")
         click.echo(f"wrote {json_out}")
+
+
+@main.command("bridge-ink3d")
+@click.option("--surface", type=click.Path(exists=True, file_okay=False, path_type=Path), required=True, help="tifxyz directory (x/y/z.tif + meta.json).")
+@click.option("--model", "model_spec", default="stos", show_default=True, help="'stos' or the path of a train-ink3d checkpoint.")
+@click.option("--mask", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None, help="Only pick tiles inside this render-size mask.")
+@click.option("--tiles", "n_tiles", type=int, default=8, show_default=True, help="Random tiles to run (0 = every tile).")
+@click.option("--tile-size", type=int, default=256, show_default=True, help="Tile side in render pixels.")
+@click.option("--min-fill", type=float, default=0.5, show_default=True, help="Smallest share of a tile inside --mask.")
+@click.option("--margin", type=int, default=32, show_default=True, help="Voxels of context around each crop.")
+@click.option("--seed", type=int, default=0, show_default=True)
+@click.option("--scroll", default=None, help="Defaults to the volume named in meta.json.")
+@click.option("--volume-id", default=None)
+@click.option("--step", type=int, default=64, show_default=True, help="stos sliding-window step.")
+@click.option("--tta/--no-tta", default=False, show_default=True, help="8x flip/rot TTA (checkpoint models only).")
+@click.option("--save-stacks", is_flag=True, help="Also save each tile's per-offset probabilities (npz).")
+@click.option("--cache-dir", type=click.Path(path_type=Path), default=Path("checkpoints"), show_default=True)
+@click.option("--device", default=None)
+@click.option("--out", type=click.Path(path_type=Path), required=True)
+def bridge_ink3d_cmd(
+    surface: Path,
+    model_spec: str,
+    mask: Path | None,
+    n_tiles: int,
+    tile_size: int,
+    min_fill: float,
+    margin: int,
+    seed: int,
+    scroll: str | None,
+    volume_id: str | None,
+    step: int,
+    tta: bool,
+    save_stacks: bool,
+    cache_dir: Path,
+    device: str | None,
+    out: Path,
+) -> None:
+    """Run a 3D ink model under a rendered surface and write 2D maps that score-ink can score.
+
+    Each tile's crop is firewall-checked as teacher_inference before it is read. Outputs in OUT:
+    max.png / mean.png / max_mid.png (offset reductions), coverage.png and bridge_report.json.
+    Score with: score-ink LABELS MASK NAME=OUT/max.png ... --coverage OUT/coverage.png
+    """
+    import time
+
+    import numpy as np
+    from PIL import Image
+
+    from vesuvius_flywheel.evaluation import load_gray
+    from vesuvius_flywheel.evaluation.surface_bridge import (
+        DEFAULT_OFFSETS,
+        DEFAULT_WINDOWS,
+        bridge_surface,
+        choose_tiles,
+        hybrid_predictor,
+        parse_volume_ref,
+        render_size,
+        stos_predictor,
+        tile_records_json,
+    )
+    from vesuvius_flywheel.ink3d.train import select_device
+    from vesuvius_flywheel.io import OmeZarrVolume
+    from vesuvius_flywheel.io.tifxyz import read_tifxyz
+
+    surf = read_tifxyz(surface)
+    if scroll is None or volume_id is None:
+        ref = surf.extra_meta.get("volume")
+        if not ref:
+            raise click.UsageError("meta.json names no volume; pass --scroll and --volume-id")
+        scroll, volume_id = parse_volume_ref(str(ref))
+    vr = OpenDataCatalog().get_volume(scroll, volume_id)
+    if vr.s3_uri is None:
+        raise click.UsageError(f"No S3 OME-Zarr URI for {scroll}/{volume_id}")
+    canvas = render_size(surf)
+    mask_arr = None
+    if mask is not None:
+        mask_arr = load_gray(mask) > 0
+        if mask_arr.shape != canvas:
+            raise click.BadParameter(f"mask shape {mask_arr.shape} != render size {canvas}", param_hint="--mask")
+    tiles = choose_tiles(canvas, tile_size, n_tiles or None, mask=mask_arr, min_fill=min_fill, seed=seed)
+    if not tiles:
+        raise click.UsageError("no tiles to run (check --mask and --min-fill)")
+
+    dev = str(select_device(device))
+    if model_spec == "stos":
+        predictor = stos_predictor(cache_dir=str(cache_dir), device=dev, step=step)
+    else:
+        if not Path(model_spec).is_file():
+            raise click.BadParameter(f"not 'stos' and no such checkpoint: {model_spec}", param_hint="--model")
+        predictor = hybrid_predictor(model_spec, spacing_um=float(vr.pixel_size_um or 9.0), cache_dir=str(cache_dir), device=dev, tta=tta)
+
+    fw = ComplianceFirewall()
+    vol = OmeZarrVolume(vr.s3_uri, level=0, scroll=scroll, volume_id=volume_id, firewall=fw)
+    out.mkdir(parents=True, exist_ok=True)
+    stacks_dir = out / "stacks"
+    on_tile = None
+    if save_stacks:
+        stacks_dir.mkdir(exist_ok=True)
+
+        def on_tile(rec, stack):  # type: ignore[no-redef]
+            np.savez_compressed(stacks_dir / f"tile_y{rec.y0}_x{rec.x0}.npz", stack=stack.astype(np.float16), offsets=DEFAULT_OFFSETS)
+
+    t0 = time.perf_counter()
+    res = bridge_surface(
+        surf,
+        vol,
+        predictor,
+        tiles=tiles,
+        tile=tile_size,
+        firewall=fw,
+        scroll=scroll,
+        volume_id=volume_id,
+        source_uri=vr.s3_uri,
+        margin=margin,
+        canvas_hw=canvas,
+        on_tile=on_tile,
+        log=click.echo,
+    )
+    wall = time.perf_counter() - t0
+    for name, arr in res["maps"].items():
+        Image.fromarray(arr).save(out / f"{name}.png")
+    Image.fromarray(res["coverage"].astype(np.uint8) * 255).save(out / "coverage.png")
+    report = {
+        "surface": surf.uuid,
+        "scroll": scroll,
+        "volume_id": volume_id,
+        "model": model_spec,
+        "device": dev,
+        "render_shape": list(canvas),
+        "tile_size": tile_size,
+        "tiles_requested": len(tiles),
+        "seed": seed,
+        "margin": margin,
+        "offsets": [float(o) for o in DEFAULT_OFFSETS],
+        "windows": {k: list(v) for k, v in DEFAULT_WINDOWS.items()},
+        "covered_px": int(res["coverage"].sum()),
+        "wall_s": round(wall, 1),
+        "tiles": tile_records_json(res["tiles"]),
+        "provenance_report": str(fw.export_provenance_report(out / "bridge_provenance.json")),
+    }
+    (out / "bridge_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    click.echo(f"covered {report['covered_px']:,} px in {len(res['tiles'])} crops, {wall:.0f} s; wrote {out}")
 
 
 if __name__ == "__main__":
