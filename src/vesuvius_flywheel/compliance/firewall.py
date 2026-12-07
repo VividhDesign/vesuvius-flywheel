@@ -46,6 +46,28 @@ ALLOWED_PURPOSES: frozenset[str] = frozenset(
     }
 )
 
+# Training-type reads stop this many level-0 slices below the reserved third. The rules do not
+# say whether "z" means the array shape or the data extent (they differ by up to ~85 slices on
+# some volumes), and pyramid levels and smoothing reach past a crop's own bounds.
+TRAIN_Z_MARGIN_VOXELS: int = 256
+
+# Teachers and initialisations for anything that trains the 3D Ink submission must be "cleared":
+# their training data must not include reserved regions. Unknown checkpoints are blocked
+# (fail closed). DINOVOL is exempt by rule and handled separately.
+CHECKPOINT_STATUS: dict[str, tuple[str, str]] = {
+    "scrollprize/stos": ("cleared", "cleared in the Dec 6 teacher check"),
+    "scrollprize/ink_9um": (
+        "cleared",
+        "trained on PHerc0139, PHerc1667, Paris4 and PHerc0814 only (Dec 6 teacher check)",
+    ),
+    "scrollprize/ink_paris4_3d_4.8um_gambiarra": ("cleared", "cleared in the Dec 6 teacher check"),
+    "scrollprize/hecate": (
+        "blocked",
+        "the model card does not name the scrolls behind its 2D annotations or its 'weak 3D "
+        "supervision on other scrolls', so overlap with reserved regions cannot be ruled out",
+    ),
+}
+
 
 def _default_data_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "data" / "catalog"
@@ -66,13 +88,18 @@ class GrandPrizeVolumeRule:
 
     @property
     def reserved_z_cutoff(self) -> float:
-        """Exact (2/3) * z_max threshold in level-0 coordinates; z >= cutoff is reserved."""
+        """Exact (2/3) * z_max in level-0 coordinates (for reports; checks use the integer limits below)."""
         return (2.0 * float(self.z_max)) / 3.0
 
     @property
+    def reserved_z_min_inclusive(self) -> int:
+        """First reserved level-0 slice: floor(2 * z_max / 3). A slice that straddles the boundary is reserved."""
+        return (2 * int(self.z_max)) // 3
+
+    @property
     def max_allowed_z_exclusive(self) -> int:
-        """Largest integer stop z_stop such that all voxels z < z_stop satisfy z < (2/3)*z_max."""
-        return int(np.ceil(self.reserved_z_cutoff))
+        """Exclusive level-0 z limit for training-type reads: reserved boundary minus the safety margin."""
+        return self.reserved_z_min_inclusive - TRAIN_Z_MARGIN_VOXELS
 
 
 @dataclass(frozen=True)
@@ -206,8 +233,9 @@ class ComplianceFirewall:
         """Assert that a ZYX bounding box `[z0, y0, x0, z1, y1, x1]` is legal for `purpose`.
 
         For any forbidden purpose (training, pseudo-labeling, teacher inference, normalization
-        statistics, hand labeling), raises ``ComplianceViolationError`` if any voxel touches
-        ``z >= (2/3) * z_max`` on any of the 13 Grand Prize volumes, or if the bbox comes
+        statistics, hand labeling), raises ``ComplianceViolationError`` if any level-0 voxel
+        reaches ``rule.max_allowed_z_exclusive`` (the reserved third, floor(2 * z_max / 3), minus
+        ``TRAIN_Z_MARGIN_VOXELS``) on any of the 13 Grand Prize volumes, or if the bbox comes
         from an unregistered cross-resolution scan of one of those 13 scrolls.
         """
         norm_purpose = self._validate_purpose(purpose)
@@ -296,11 +324,18 @@ class ComplianceFirewall:
         else:
             mapped_z_max = l0_z_max_touched
 
-        if mapped_z_max >= cutoff or l0_z0 >= cutoff:
+        limit = rule.max_allowed_z_exclusive
+        if mapped_z_max >= limit or l0_z0 >= limit:
+            zone = (
+                "reserved top third"
+                if max(mapped_z_max, l0_z0) >= rule.reserved_z_min_inclusive
+                else f"{TRAIN_Z_MARGIN_VOXELS}-voxel safety margin below the reserved third"
+            )
             raise ComplianceViolationError(
                 f"COMPLIANCE VIOLATION [{norm_purpose}]: {rule.scroll} (GP volume {rule.volume_id}, "
-                f"z_max={rule.z_max}, cutoff=(2/3)*z_max={cutoff:.2f}) touched reserved Z range "
-                f"[{l0_z0:.2f}, {mapped_z_max:.2f}] from bbox={tuple(bbox_zyx)} at level={pyramid_level}."
+                f"z_max={rule.z_max}, reserved from z={rule.reserved_z_min_inclusive}, training limit "
+                f"z<{limit}) touched the {zone}: level-0 z range [{l0_z0:.2f}, {mapped_z_max:.2f}] "
+                f"from bbox={tuple(bbox_zyx)} at level={pyramid_level}."
             )
 
         entry = ProvenanceEntry(
@@ -374,11 +409,8 @@ class ComplianceFirewall:
                     f"Cannot determine safe Z range for secondary scan {eff_vid} of GP scroll {rule.scroll}."
                 )
         scale = 2**pyramid_level
-        safe_l0_exclusive = int(np.floor(rule.reserved_z_cutoff))
-        # Ensure (z_stop * scale - 1) < reserved_z_cutoff
-        safe_level_stop = safe_l0_exclusive // scale
-        if safe_level_stop * scale - 1 >= rule.reserved_z_cutoff:
-            safe_level_stop -= 1
+        # Every level-0 slice under [0, z_stop * scale) must sit below the training limit.
+        safe_level_stop = rule.max_allowed_z_exclusive // scale
         return max(0, min(int(z_max_volume), safe_level_stop))
 
     @staticmethod
@@ -386,16 +418,35 @@ class ComplianceFirewall:
         repo_or_path: str | Path,
         *,
         trained_on_reserved_regions: bool = False,
+        purpose: str = "teacher_inference",
     ) -> None:
-        """Verify checkpoint compliance under the DINOVOL exemption rule."""
+        """Fail-closed gate for pretrained weights.
+
+        DINOVOL checkpoints are exempt by rule. Any other checkpoint known to have seen reserved
+        regions is blocked. For training-type purposes (teacher inference, distillation,
+        pseudo-labels, fine-tuning, ...) the checkpoint must be "cleared" in CHECKPOINT_STATUS;
+        unknown and blocked checkpoints raise. Evaluation-only purposes pass, and their outputs
+        must not feed training.
+        """
         name = str(repo_or_path).strip()
-        if not trained_on_reserved_regions:
+        if name in DINOVOL_EXEMPT_REPOS or name.startswith("scrollprize/dinovol"):
             return
-        if name in DINOVOL_EXEMPT_REPOS or "dinovol" in name.lower() and name.startswith("scrollprize/dinovol"):
+        if trained_on_reserved_regions:
+            raise ComplianceViolationError(
+                f"Checkpoint {name!r} was trained on reserved GP regions and is NOT an exempted DINOVOL checkpoint."
+            )
+        norm = ComplianceFirewall._validate_purpose(purpose)
+        if norm in ALLOWED_PURPOSES:
             return
-        raise ComplianceViolationError(
-            f"Checkpoint {name!r} was trained on reserved GP regions and is NOT an exempted DINOVOL checkpoint."
+        status, reason = CHECKPOINT_STATUS.get(
+            name, ("unknown", "not listed in CHECKPOINT_STATUS; check its training data first")
         )
+        if status != "cleared":
+            raise ComplianceViolationError(
+                f"COMPLIANCE BLOCKED [{norm}]: checkpoint {name!r} is {status} for 3D Ink training use: "
+                f"{reason}. Load it with purpose='eval_inspection' for inspection only; its outputs "
+                f"must not feed training."
+            )
 
     @property
     def provenance(self) -> tuple[ProvenanceEntry, ...]:
@@ -412,10 +463,13 @@ class ComplianceFirewall:
                     "volume_id": rule.volume_id,
                     "z_max": rule.z_max,
                     "reserved_z_cutoff": rule.reserved_z_cutoff,
+                    "reserved_z_min_inclusive": rule.reserved_z_min_inclusive,
                     "max_allowed_z_exclusive": rule.max_allowed_z_exclusive,
                 }
                 for scroll, rule in sorted(self.rules.items())
             },
+            "train_z_margin_voxels": TRAIN_Z_MARGIN_VOXELS,
+            "checkpoint_status": {k: {"status": s, "reason": r} for k, (s, r) in sorted(CHECKPOINT_STATUS.items())},
             "dinovol_exempt_repos": sorted(DINOVOL_EXEMPT_REPOS),
             "recorded_training_regions": [asdict(item) for item in self._provenance],
         }

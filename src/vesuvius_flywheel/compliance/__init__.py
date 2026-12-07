@@ -2,8 +2,10 @@
 
 from vesuvius_flywheel.compliance.firewall import (
     ALLOWED_PURPOSES,
+    CHECKPOINT_STATUS,
     DINOVOL_EXEMPT_REPOS,
     FORBIDDEN_PURPOSES,
+    TRAIN_Z_MARGIN_VOXELS,
     ComplianceFirewall,
     ComplianceViolationError,
     GrandPrizeVolumeRule,
@@ -19,6 +21,7 @@ from vesuvius_flywheel.compliance.holdout import (
 
 __all__ = [
     "ALLOWED_PURPOSES",
+    "CHECKPOINT_STATUS",
     "ComplianceFirewall",
     "ComplianceViolationError",
     "DINOVOL_EXEMPT_REPOS",
@@ -30,4 +33,5 @@ __all__ = [
     "SpatialHoldoutGuard",
     "SpatialOverlapError",
     "SpatialRegion3D",
+    "TRAIN_Z_MARGIN_VOXELS",
 ]

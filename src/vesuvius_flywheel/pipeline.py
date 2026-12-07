@@ -115,10 +115,16 @@ def run_real_distillation(
     crop_hw: tuple[int, int] = (512, 512),
     canvas_y0x0: tuple[int, int] | None = None,
     include_stos: bool = True,
+    include_hecate: bool = False,
     cache_dir: str | Path = "checkpoints",
     device: str | None = None,
 ) -> dict[str, Any]:
-    """Stream real S3 segment surface volume + tifxyz mesh and distill multi-teacher 3D consensus Zarr."""
+    """Stream real S3 segment surface volume + tifxyz mesh and distill multi-teacher 3D consensus Zarr.
+
+    The consensus labels come from cleared teachers only (ink_9um seeds, plus stos in 3D).
+    ``include_hecate`` adds Hecate as a reference panel and an agreement number; it never joins
+    the consensus, because Hecate is blocked for 3D Ink training use.
+    """
     t_start = time.perf_counter()
     cat = OpenDataCatalog()
     fw = ComplianceFirewall()
@@ -176,7 +182,11 @@ def run_real_distillation(
     # Load real teachers
     ink42 = Ink9umTeacher.from_pinned(seed=42, cache_dir=cache_dir, device=dev)
     ink43 = Ink9umTeacher.from_pinned(seed=43, cache_dir=cache_dir, device=dev)
-    hec = HecateTeacher.from_pinned(cache_dir=cache_dir, device=dev)
+    hec = (
+        HecateTeacher.from_pinned(cache_dir=cache_dir, device=dev, purpose="eval_inspection")
+        if include_hecate
+        else None
+    )
 
     # Multi-seed + multi-depth predictions across permitted central Z windows
     d_offsets_42 = sorted({0, max(0, (depth - 17) // 2), max(0, depth - 17)})
@@ -189,9 +199,9 @@ def run_real_distillation(
     for zs in d_offsets_43:
         teacher_preds.append(ink43.predict_surface_volume(slab, z_start=zs, stride=64, batch_size=8))
         teacher_names.append(f"ink9um_s43_z{zs}")
-    hec_2d = hec.predict_surface_volume(slab, stride=32, batch_size=8, three_d=False)
-    teacher_preds.append(hec_2d)
-    teacher_names.append("hecate_9p6um_2d")
+    hec_2d: np.ndarray | None = None
+    if hec is not None:  # reference only: never added to teacher_preds, so never part of the labels
+        hec_2d = hec.predict_surface_volume(slab, stride=32, batch_size=8, three_d=False)
 
     # Optional 3D stos prediction + cross-section on raw 3D CT crop matching the mesh center (up to 160^3)
     stos_probs_3d: np.ndarray | None = None
@@ -298,18 +308,22 @@ def run_real_distillation(
     disputed_mask = (cons_2d == 255) & crop_surf.valid
     ct_mid = slab[depth // 2]
 
+    panels_2d = [
+        (f"{scroll} {sid} CT (z={depth//2})", ct_mid),
+        ("Single ink_9um (seed42)", heat_panel(teacher_preds[0])),
+    ]
+    if hec_2d is not None:
+        panels_2d.append(("Hecate 9.6um 2D (reference, not in labels)", heat_panel(hec_2d)))
+    panels_2d.append(
+        ("Consensus Overlay (Green=Ink, Blue=Bg, Amber=Ignore)", overlay_mask_on_ct(ct_mid, mask_pos=cons_ink_mask, mask_disputed=disputed_mask, mask_bg=cons_bg_mask))
+    )
     fig1 = save_panel_figure(
-        [
-            (f"{scroll} {sid} CT (z={depth//2})", ct_mid),
-            ("Single ink_9um (seed42)", heat_panel(teacher_preds[0])),
-            (f"Hecate 9.6um 2D", heat_panel(hec_2d)),
-            ("Consensus Overlay (Green=Ink, Amber=Ignore)", overlay_mask_on_ct(ct_mid, mask_pos=cons_ink_mask, mask_disputed=disputed_mask, mask_bg=cons_bg_mask)),
-        ],
+        panels_2d,
         out / "fig1_before_after_consensus.png",
         panel_width=340,
         footer_note=(
             f"Single frac={float(single_pos_mask.mean()):.4f} -> Consensus frac={float(cons_ink_mask.mean()):.4f} "
-            f"({c_stats['overprediction_suppression_ratio']:.2f}x noise suppression) | "
+            f"({c_stats['overprediction_suppression_ratio']:.2f}x fewer ink pixels) | "
             f"Backproject speedup={speedup:.1f}x ({report.throughput_mvox_per_sec:.1f} MVox/s)"
         ),
     )
@@ -357,6 +371,7 @@ def run_real_distillation(
         "subvolume_origin_zyx": list(origin_zyx),
         "subvolume_shape_zyx": list(subvol_shape),
         "teachers": teacher_names + (["stos_3d"] if stos_probs_3d is not None else []),
+        "reference_only_models": ["scrollprize/hecate"] if hec_2d is not None else [],
         "distillation_report": asdict(report),
         "benchmark": {
             "naive_sequential_seconds": naive_s,
@@ -365,8 +380,13 @@ def run_real_distillation(
             "single_teacher_pos_fraction": float(single_pos_mask.mean()),
             "consensus_pos_fraction": float(cons_ink_mask.mean()),
             "overprediction_suppression_ratio": c_stats["overprediction_suppression_ratio"],
-            "agreement_with_hecate_at_consensus": float((hec_2d[cons_ink_mask] >= 0.35).mean()) if np.any(cons_ink_mask) else 0.0,
-            "agreement_with_ink42_at_single": float((hec_2d[single_pos_mask] >= 0.35).mean()) if np.any(single_pos_mask) else 0.0,
+            # Hecate is not in the consensus, so these are independent cross-model checks (None if not run).
+            "agreement_with_hecate_at_consensus": (
+                float((hec_2d[cons_ink_mask] >= 0.35).mean()) if np.any(cons_ink_mask) else 0.0
+            ) if hec_2d is not None else None,
+            "agreement_with_hecate_at_single_teacher": (
+                float((hec_2d[single_pos_mask] >= 0.35).mean()) if np.any(single_pos_mask) else 0.0
+            ) if hec_2d is not None else None,
         },
         "sheet_jump_check": jump_summary,
         "figures": {"before_after_2d": str(fig1), "cross_section_3d": fig2_path},
@@ -803,7 +823,7 @@ def run_live_first_letters_triage(
         zm = raw_sub.shape[0] // 2
         slab_mid = raw_sub[max(0, zm - 10) : min(raw_sub.shape[0], zm + 10)]
         ink9 = Ink9umTeacher.from_pinned(seed=42, cache_dir=cache_dir, device=dev)
-        hec = HecateTeacher.from_pinned(cache_dir=cache_dir, device=dev)
+        hec = HecateTeacher.from_pinned(cache_dir=cache_dir, device=dev, purpose="eval_inspection")
         p_2p5d = ink9.predict_surface_volume(slab_mid, stride=64) if slab_mid.shape[0] >= 17 else ink_p[zm]
         p_hec = hec.predict_surface_volume(slab_mid, stride=32) if slab_mid.shape[0] >= 16 else ink_p[zm]
         cons_res = verify_hotspot_multi_architecture(

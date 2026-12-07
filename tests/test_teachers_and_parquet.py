@@ -171,6 +171,6 @@ def test_cached_official_teachers_load_and_forward_when_present():
     p_i = ink42.predict_surface_volume(slab, stride=64)
     assert p_i.shape == (64, 64) and 0.0 <= float(p_i.min()) <= float(p_i.max()) <= 1.0
 
-    hec = HecateTeacher.from_pinned(cache_dir=ckpt_root, device="cpu")
+    hec = HecateTeacher.from_pinned(cache_dir=ckpt_root, device="cpu", purpose="eval_inspection")
     p_h = hec.predict_surface_volume(slab, stride=32)
     assert p_h.shape == (64, 64) and 0.0 <= float(p_h.min()) <= float(p_h.max()) <= 1.0

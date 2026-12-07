@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from vesuvius_flywheel.compliance import ComplianceFirewall, SpatialHoldoutGuard, SpatialRegion3D
@@ -15,6 +17,8 @@ from vesuvius_flywheel.grand_prize import (
     select_grand_prize_targets,
 )
 from vesuvius_flywheel.io.tifxyz import TifxyzSurface
+
+DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
 
 
 def test_grand_prize_13_scroll_selector():
@@ -92,7 +96,7 @@ def test_spiral_manifest_unwrap_banner_triage_and_audit(tmp_path):
         volume_id="20250521135224",
         provenance_report_path=prov_path,
         holdout_guard_path=holdout_path,
-        dockerfile_path="Dockerfile",
+        dockerfile_path=DOCKERFILE,
         papyrologist_legible_column_ratio=0.82,
     )
     assert audit_ok.passed, audit_ok.errors
@@ -104,7 +108,7 @@ def test_spiral_manifest_unwrap_banner_triage_and_audit(tmp_path):
         volume_id="20250521135224",
         provenance_report_path=prov_path,
         holdout_guard_path=holdout_path,
-        dockerfile_path="Dockerfile",
+        dockerfile_path=DOCKERFILE,
         papyrologist_legible_column_ratio=0.55,
     )
     assert not audit_low.passed

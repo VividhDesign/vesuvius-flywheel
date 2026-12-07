@@ -28,7 +28,15 @@ def verify_compliance_cmd(out: Path | None) -> None:
     manifest = load_weights_manifest()
     summary = {
         "grand_prize_volumes_guarded": len(fw.rules),
-        "cutoffs": {k: {"z_max": r.z_max, "reserved_z_cutoff": r.reserved_z_cutoff} for k, r in sorted(fw.rules.items())},
+        "cutoffs": {
+            k: {
+                "z_max": r.z_max,
+                "reserved_z_cutoff": r.reserved_z_cutoff,
+                "reserved_z_min_inclusive": r.reserved_z_min_inclusive,
+                "train_z_limit_exclusive": r.max_allowed_z_exclusive,
+            }
+            for k, r in sorted(fw.rules.items())
+        },
         "pinned_hf_repos": sorted(manifest.keys()),
     }
     if out is not None:
@@ -82,6 +90,12 @@ def bench_progress_cmd(out: Path | None) -> None:
 @click.option("--crop-h", type=int, default=512, show_default=True)
 @click.option("--crop-w", type=int, default=512, show_default=True)
 @click.option("--no-stos", is_flag=True, help="Skip raw 3D StosTeacher volume inference.")
+@click.option(
+    "--with-hecate",
+    is_flag=True,
+    help="Add Hecate as a reference panel and agreement number only. It never joins the labels "
+    "(blocked for 3D Ink training use).",
+)
 @click.option("--out", type=click.Path(path_type=Path), default=Path("runs/dec2026_progress_real"), show_default=True)
 @click.option("--device", default=None)
 def distill_real_cmd(
@@ -90,10 +104,11 @@ def distill_real_cmd(
     crop_h: int,
     crop_w: int,
     no_stos: bool,
+    with_hecate: bool,
     out: Path,
     device: str | None,
 ) -> None:
-    """Distill live S3 segment surface volume + tifxyz mesh using real ink_9um, hecate, and stos weights."""
+    """Distill live S3 segment surface volume + tifxyz mesh using cleared teachers (ink_9um seeds + stos)."""
     from vesuvius_flywheel.pipeline import run_real_distillation
 
     summary = run_real_distillation(
@@ -102,6 +117,7 @@ def distill_real_cmd(
         segment_id=segment_id,
         crop_hw=(crop_h, crop_w),
         include_stos=not no_stos,
+        include_hecate=with_hecate,
         device=device,
     )
     click.echo(json.dumps(summary, indent=2))
@@ -247,6 +263,39 @@ def probe_paris4_real_cmd(
         device=device,
     )
     click.echo(json.dumps(report, indent=2))
+
+
+@main.command("score-ink")
+@click.argument("labels", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("mask", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("preds", nargs=-1, required=True, metavar="NAME=PATH...")
+@click.option("--tile", type=int, default=512, show_default=True, help="Bootstrap tile size in pixels.")
+@click.option("--boot", type=int, default=1000, show_default=True, help="Bootstrap draws.")
+@click.option("--seed", type=int, default=0, show_default=True)
+@click.option("--json-out", type=click.Path(dir_okay=False, path_type=Path), default=None)
+def score_ink_cmd(labels: Path, mask: Path, preds: tuple[str, ...], tile: int, boot: int, seed: int, json_out: Path | None) -> None:
+    """Score 2D ink maps against human ink labels (AUC, AP, BG@80, tile-bootstrap CIs).
+
+    Each prediction is NAME=PATH; the first one is the baseline for the paired differences.
+    """
+    from vesuvius_flywheel.evaluation import format_report, score_maps
+
+    maps: dict[str, Path] = {}
+    for spec in preds:
+        name, sep, path = spec.partition("=")
+        if not sep or not name or not path:
+            raise click.BadParameter(f"expected NAME=PATH, got {spec!r}", param_hint="PREDS")
+        if name in maps:
+            raise click.BadParameter(f"duplicate name {name!r}", param_hint="PREDS")
+        if not Path(path).is_file():
+            raise click.BadParameter(f"no such file: {path}", param_hint="PREDS")
+        maps[name] = Path(path)
+    res = score_maps(labels, mask, maps, tile=tile, boot=boot, seed=seed)
+    click.echo(format_report(res))
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(res, indent=2), encoding="utf-8")
+        click.echo(f"wrote {json_out}")
 
 
 if __name__ == "__main__":

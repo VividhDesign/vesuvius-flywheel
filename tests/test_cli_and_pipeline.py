@@ -26,6 +26,7 @@ def test_cli_lists_all_real_and_planning_commands():
         "distill-real",
         "train-ink3d",
         "infer-ink3d",
+        "score-ink",
     ):
         assert cmd in res.output
 
@@ -87,3 +88,4 @@ def test_distill_real_cli_delegates_to_pipeline(tmp_path: Path):
     mock_fn.assert_called_once()
     assert mock_fn.call_args.kwargs["crop_hw"] == (128, 128)
     assert mock_fn.call_args.kwargs["include_stos"] is False
+    assert mock_fn.call_args.kwargs["include_hecate"] is False  # Hecate is reference-only and off by default

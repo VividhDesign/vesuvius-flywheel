@@ -686,8 +686,18 @@ class HecateTeacher:
         self.divisor = float(self.model.divisor)
 
     @classmethod
-    def from_pinned(cls, *, cache_dir: Path | str = "checkpoints", device: torch.device | str = "cpu") -> "HecateTeacher":
-        ComplianceFirewall.verify_pretrained_checkpoint("scrollprize/hecate", trained_on_reserved_regions=False)
+    def from_pinned(
+        cls,
+        *,
+        cache_dir: Path | str = "checkpoints",
+        device: torch.device | str = "cpu",
+        purpose: str = "teacher_inference",
+    ) -> "HecateTeacher":
+        # Hecate is blocked as a teacher for 3D Ink training (see CHECKPOINT_STATUS). Pass
+        # purpose="eval_inspection" to load it for inspection; its outputs must not feed training.
+        ComplianceFirewall.verify_pretrained_checkpoint(
+            "scrollprize/hecate", trained_on_reserved_regions=False, purpose=purpose
+        )
         py_path = download_pinned_weight("scrollprize/hecate", "hecate.py", cache_dir=cache_dir)
         pth_path = download_pinned_weight("scrollprize/hecate", "hecate_9.6um.pth", cache_dir=cache_dir)
         return cls(pth_path, py_path, device=device)

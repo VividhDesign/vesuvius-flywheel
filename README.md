@@ -4,7 +4,8 @@ An end-to-end, compliance-firewalled, cloud-native engineering suite spanning al
 
 1. **3D Ink Detection Prize (`vesuvius_flywheel.ink3d`)**: Dual-stream **Recto-Constrained Hybrid 3D Network** combining the exempted 215.9M `scrollprize/dinovol_v2_ps8_with_paris4_352500` 3D EVA/RoPE backbone (frozen or last-4-block LoRA) with a native-resolution FiLM-conditioned ConvNeXt-3D local stream, cross-scale gating, and three coupled geometric heads (**Head A**: surface occupancy, **Head B**: recto/verso & 3D surface normals, **Head C**: tight-receptive-field recto-gated 3D ink), trained with Masked BCE + Focal Tversky + differentiable 3D `clDice` and inferred via 50% stride 3D Hann-window blending + 8× TTA.
 2. **Monthly Progress Prizes (`vesuvius_flywheel.progress`)**:
-   - **Dec 2026 (`distill-real`)**: `ConsensusLabelDistiller` — vectorized PyTorch multi-teacher 2.5D (`ink_9um` / `Hecate`) + 3D `stos` + Napari/Parquet label distiller into Z-split-safe 3D OME-Zarr + Napari/VC3D overlays (see [Dec 2026 Release Report](docs/DEC2026_PROGRESS_PRIZE_RELEASE.md)).
+   - **Dec 2026 (`distill-real`)**: `ConsensusLabelDistiller` — vectorized PyTorch consensus of multi-seed, multi-depth 2.5D `ink_9um` + 3D `stos` + Napari/Parquet label distiller into Z-split-safe 3D OME-Zarr + Napari/VC3D overlays (see [Dec 2026 Release Report](docs/DEC2026_PROGRESS_PRIZE_RELEASE.md)). `Hecate` can be shown as a reference panel (`--with-hecate`) but never joins the labels: its model card does not name the scrolls it was trained on.
+   - **Human-label benchmark (`score-ink`)**: scores any 2D ink map against the PHerc1447 human ink labels (AUC, AP, background marked as ink at 80% ink recall, tile-bootstrap 95% CIs, paired differences between maps).
    - **Jan/Feb 2027**: `detect_sheet_jumps` — 3D ink & recto-normal discontinuity sheet-jump detector for VC3D & `lasagna`.
    - **Mar/Apr 2027**: `optimize_multisheet_stack` — GPU-accelerated vectorized multi-sheet surface optimizer with non-intersection barriers and 3D ink coherence.
 3. **First Letters (`vesuvius_flywheel.first_letters`)**: Live S3 overview slice streaming across all 17 eligible scrolls (`triage-first-letters-live`), 4 cm² periodic Greek-line 3D hotspot detection, 3-architecture + CT crackle consensus verification, and embargoed private submission builder (`private_discoveries/`).
@@ -13,7 +14,8 @@ An end-to-end, compliance-firewalled, cloud-native engineering suite spanning al
 
 ## Hard Compliance & Embargo Firewalls
 
-- `vesuvius_flywheel.compliance.ComplianceFirewall` embeds live `z_max` bounds queried from `s3://vesuvius-challenge-open-data/` for all 13 Grand Prize volumes (`data/catalog/grand_prize_2027_registry.json`) and raises `ComplianceViolationError` if any training crop, pseudo-label, teacher pass, normalization statistic, Parquet polyline, or unregistered secondary scan touches `z >= (2/3) * z_max`.
+- `vesuvius_flywheel.compliance.ComplianceFirewall` embeds live `z_max` bounds queried from `s3://vesuvius-challenge-open-data/` for all 13 Grand Prize volumes (`data/catalog/grand_prize_2027_registry.json`) and raises `ComplianceViolationError` if any training crop, pseudo-label, teacher pass, normalization statistic, Parquet polyline, or unregistered secondary scan touches the reserved top third (from `z = floor(2 * z_max / 3)`) or the 256-voxel safety margin below it. Training-type use is allowed only for `z < floor(2 * z_max / 3) - 256` (e.g. PHerc1447: reserved from 16198, training limit 15942). The margin covers the gap of up to ~85 slices between array shape and data extent, and pyramid or smoothing reach past a crop's own edges.
+- The checkpoint gate fails closed: a teacher, initialisation or component checkpoint is allowed for training-type use only if it is marked `cleared` in `CHECKPOINT_STATUS` (`stos`, `ink_9um`, `gambiarra`) or is the exempt DINOVOL. `scrollprize/hecate` is `blocked` (its training scrolls are not documented); unknown checkpoints are blocked; `purpose="eval_inspection"` loads them for inspection only.
 - `SpatialHoldoutGuard` and `EmbargoGuard` keep First Letters / Title / Grand Prize text outputs strictly segregated inside git-ignored `private_discoveries/`.
 
 ## Quick Start & CLI Commands
@@ -37,7 +39,11 @@ vesuvius-flywheel triage-first-letters-live --level 5 --out runs/first_letters_l
 vesuvius-flywheel select-grand-prize --out runs/grand_prize_targets.json
 vesuvius-flywheel probe-paris4-real --volume-id 20260411134726 --level 1 --out private_discoveries/paris4_title_real
 
-# 5. Full test suite (39 tests)
+# 5. Human-label benchmark: download PHerc1447 w058/w060 labels at run time (HF dataset
+#    YoussefMoNader/ink-8um-pherc1447-surfaces, CC BY-NC 4.0; never commit them), then:
+vesuvius-flywheel score-ink w058_inklabels.png w058_mask.png baseline=w058_v8in.png mine=my_w058_pred.png --json-out runs/score_w058.json
+
+# 6. Full test suite (48 tests; the cached-teacher test skips if checkpoints/ is empty)
 pytest -v tests/
 ```
 

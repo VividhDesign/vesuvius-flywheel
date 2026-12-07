@@ -19,10 +19,11 @@ data:
     - name: pherc1667_two_faced
       hf_bucket: hf://buckets/scrollprize/datasets/pherc1667-two-faced
     - name: consensus_distilled_2p5d
+      # Cleared teachers only. Hecate is left out: its model card does not name every scroll it
+      # was trained on, so overlap with reserved regions cannot be ruled out (CHECKPOINT_STATUS).
       teachers:
         - scrollprize/ink_9um/hybrid_3d2d-seed42/step-075000.pth
         - scrollprize/ink_9um/hybrid_3d2d-seed43/step-075000.pth
-        - scrollprize/hecate/hecate_9.6um.pth
       z_split_firewall: strict
 
 loss:
