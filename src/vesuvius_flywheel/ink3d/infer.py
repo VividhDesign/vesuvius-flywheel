@@ -79,6 +79,7 @@ def infer_subvolume_tiled(
     tile_size: tuple[int, int, int] = (256, 256, 256),
     stride: tuple[int, int, int] | None = None,
     enable_tta: bool = True,
+    batch_size: int = 1,
     device: torch.device | str | None = None,
     use_autocast: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -86,6 +87,7 @@ def infer_subvolume_tiled(
     model.eval()
     dev = torch.device(device) if device is not None else next(model.parameters()).device
     model = model.to(dev)
+    bs = max(1, int(batch_size))
 
     vol = np.asarray(raw_volume_zyx, dtype=np.float32)
     if vol.ndim != 3:
@@ -119,21 +121,24 @@ def infer_subvolume_tiled(
     weight_sum = np.zeros((pd, ph, pw), dtype=np.float32)
     win_np = hann_window_3d((td, th, tw), device="cpu")[0, 0].numpy()
 
-    spacing_t = torch.tensor([float(spacing_um)], dtype=torch.float32, device=dev)
+    coords = [(z0, y0, x0) for z0 in z_starts for y0 in y_starts for x0 in x_starts]
     amp_enabled = bool(use_autocast and dev.type == "cuda")
 
-    for z0 in z_starts:
-        for y0 in y_starts:
-            for x0 in x_starts:
-                crop = vol_padded[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw]
-                crop_t = local_3d_quantile_normalize(crop)[None, None].to(dev)
-                with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=amp_enabled):
-                    p_ink, p_recto = predict_tile_8x_tta(model, crop_t, spacing_t, enable_tta=enable_tta)
-                ink_tile = p_ink[0, 0].float().cpu().numpy()
-                recto_tile = p_recto[0, 0].float().cpu().numpy()
-                ink_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += ink_tile * win_np
-                recto_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += recto_tile * win_np
-                weight_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += win_np
+    for i in range(0, len(coords), bs):
+        chunk = coords[i : i + bs]
+        crop_t = torch.stack(
+            [local_3d_quantile_normalize(vol_padded[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw])[None] for z0, y0, x0 in chunk],
+            dim=0,
+        ).to(dev)
+        spacing_t = torch.full((len(chunk),), float(spacing_um), dtype=torch.float32, device=dev)
+        with torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=amp_enabled):
+            p_ink, p_recto = predict_tile_8x_tta(model, crop_t, spacing_t, enable_tta=enable_tta)
+        ink_batch = p_ink[:, 0].float().cpu().numpy()
+        recto_batch = p_recto[:, 0].float().cpu().numpy()
+        for (z0, y0, x0), ink_tile, recto_tile in zip(chunk, ink_batch, recto_batch):
+            ink_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += ink_tile * win_np
+            recto_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += recto_tile * win_np
+            weight_sum[z0 : z0 + td, y0 : y0 + th, x0 : x0 + tw] += win_np
 
     denom = np.maximum(weight_sum, 1e-6)
     ink_prob = (ink_sum / denom)[:vd, :vh, :vw]

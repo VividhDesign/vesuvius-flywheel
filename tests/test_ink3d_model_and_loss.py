@@ -214,3 +214,38 @@ def test_loso_splits_and_compliant_training_and_8x_tta_inference(tmp_path):
     )
     assert (tmp_path / "pred_ink.ome.zarr" / "0").exists()
     assert 0.0 <= res["ink_prob_max"] <= 1.0
+
+
+def test_default_local_widths_groupnorm():
+    model = RectoConstrainedHybrid3DNet(
+        dinovol_config=DINOVOL_V2_TINY_CONFIG,
+        freeze_dinovol=True,
+        lora_last_n_blocks=1,
+        lora_rank=4,
+    )
+    x = torch.randn(1, 1, 16, 16, 16)
+    out = model(x, torch.tensor([9.0], dtype=torch.float32))
+    assert out.ink_prob.shape == (1, 1, 16, 16, 16)
+    assert torch.isfinite(out.ink_prob).all()
+
+
+def test_infer_subvolume_tiled_batched_parity():
+    model = RectoConstrainedHybrid3DNet(
+        dinovol_config=DINOVOL_V2_TINY_CONFIG,
+        freeze_dinovol=True,
+        lora_last_n_blocks=1,
+        lora_rank=4,
+        local_widths=(16, 32, 64, 96),
+    )
+    raw_vol = np.random.default_rng(7).uniform(0, 255, size=(24, 24, 24)).astype(np.float32)
+    for tta in (False, True):
+        p1, r1 = infer_subvolume_tiled(
+            model, raw_vol, spacing_um=9.0, tile_size=(16, 16, 16), stride=(8, 8, 8),
+            enable_tta=tta, batch_size=1, device="cpu",
+        )
+        p4, r4 = infer_subvolume_tiled(
+            model, raw_vol, spacing_um=9.0, tile_size=(16, 16, 16), stride=(8, 8, 8),
+            enable_tta=tta, batch_size=4, device="cpu",
+        )
+        assert np.allclose(p1, p4, atol=1e-4)
+        assert np.allclose(r1, r4, atol=1e-4)
