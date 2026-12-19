@@ -32,6 +32,15 @@ class RectoInkOutput:
     ink_prob: torch.Tensor            # Head C gated probability: sigmoid(ink_logits_raw) * p_recto^gate
 
 
+def _valid_gn_groups(channels: int, max_groups: int = 8) -> int:
+    """Return largest group count <= max_groups that evenly divides channels."""
+    c = max(1, int(channels))
+    for g in range(min(int(max_groups), c), 0, -1):
+        if c % g == 0:
+            return g
+    return 1
+
+
 class DecoderBlock3d(nn.Module):
     """FiLM-conditioned 3D U-Net decoder stage."""
 
@@ -40,7 +49,7 @@ class DecoderBlock3d(nn.Module):
         self.up = nn.ConvTranspose3d(in_ch, out_ch, kernel_size=2, stride=2)
         self.merge = nn.Sequential(
             nn.Conv3d(out_ch + skip_ch, out_ch, kernel_size=3, padding=1, bias=False),
-            nn.GroupNorm(min(8, out_ch), out_ch),
+            nn.GroupNorm(_valid_gn_groups(out_ch), out_ch),
             nn.GELU(),
         )
         self.block = ConvNeXtBlock3d(out_ch, kernel_size=3)
@@ -99,32 +108,33 @@ class RectoConstrainedHybrid3DNet(nn.Module):
         # Head A: Sheet & Surface Occupancy
         self.head_surface = nn.Sequential(
             nn.Conv3d(feat_dim, feat_dim, kernel_size=3, padding=1, bias=False),
-            nn.GroupNorm(min(8, feat_dim), feat_dim),
+            nn.GroupNorm(_valid_gn_groups(feat_dim), feat_dim),
             nn.GELU(),
             nn.Conv3d(feat_dim, 1, kernel_size=1),
         )
         # Head B: Recto vs. Verso & Surface Normal Field
         self.head_recto_verso = nn.Sequential(
             nn.Conv3d(feat_dim, feat_dim, kernel_size=3, padding=1, bias=False),
-            nn.GroupNorm(min(8, feat_dim), feat_dim),
+            nn.GroupNorm(_valid_gn_groups(feat_dim), feat_dim),
             nn.GELU(),
             nn.Conv3d(feat_dim, 2, kernel_size=1),
         )
         self.head_normals = nn.Sequential(
             nn.Conv3d(feat_dim, feat_dim, kernel_size=3, padding=1, bias=False),
-            nn.GroupNorm(min(8, feat_dim), feat_dim),
+            nn.GroupNorm(_valid_gn_groups(feat_dim), feat_dim),
             nn.GELU(),
             nn.Conv3d(feat_dim, 3, kernel_size=1),
         )
         # Head C: Tight-receptive-field ink head (1x1x1 + 3x3x3 + 1x1x1) to avoid hallucination
+        ink_mid_dim = max(1, feat_dim // 2)
         self.head_ink = nn.Sequential(
             nn.Conv3d(feat_dim + 2, feat_dim, kernel_size=1, bias=False),
-            nn.GroupNorm(min(8, feat_dim), feat_dim),
+            nn.GroupNorm(_valid_gn_groups(feat_dim), feat_dim),
             nn.GELU(),
-            nn.Conv3d(feat_dim, feat_dim // 2, kernel_size=3, padding=1, bias=False),
-            nn.GroupNorm(min(8, max(1, feat_dim // 2)), feat_dim // 2),
+            nn.Conv3d(feat_dim, ink_mid_dim, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(_valid_gn_groups(ink_mid_dim), ink_mid_dim),
             nn.GELU(),
-            nn.Conv3d(feat_dim // 2, 1, kernel_size=1),
+            nn.Conv3d(ink_mid_dim, 1, kernel_size=1),
         )
 
     def forward(
