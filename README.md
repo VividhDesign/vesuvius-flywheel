@@ -68,3 +68,7 @@ pytest -v tests/
 ## Cloud H100 / 4× A100 Full-Scale Run
 
 Full-scroll 256³ training (`2.5 mm` at 9 µm) is configured in [configs/ink3d_train_h100.yaml](configs/ink3d_train_h100.yaml) with container packaging in [Dockerfile](Dockerfile) and [configs/cloud_spot_launch.sh](configs/cloud_spot_launch.sh).
+
+---
+
+By [Vividh Yadav](https://vividhdesign.github.io/).
